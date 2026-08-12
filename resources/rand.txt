@@ -1,0 +1,241 @@
+.data
+    filename: .asciiz "C:\\Users\\Admin\\Desktop\\equation (2).txt" # File name
+    big_buffer: .space 1024       # Large buffer to hold the entire file
+    line_buffer: .space 64        # Smaller buffer to hold one line temporarily
+     coeff_x: .word 0              # Storage for coefficient of x
+    coeff_y: .word 0              # Storage for coefficient of y
+    coeff_z: .word 0              # Storage for coefficient of z
+    constant: .word 0             # Storage for constant
+    newline: .asciiz "\n"
+    separator: .asciiz "----------------\n"
+    coeff_x_label: .asciiz "Coefficient of x: "
+    coeff_y_label: .asciiz "Coefficient of y: "
+    coeff_z_label: .asciiz "Coefficient of z: "
+    constant_label: .asciiz "Constant: "
+
+.text
+.globl main
+main:
+    # Open the file
+    li $v0, 13                  # Syscall for opening file
+    la $a0, filename            # Filename
+    li $a1, 0                   # Read-only mode
+    syscall
+    move $s0, $v0               # Store file descriptor in $s0
+    blt $s0, $zero, exit        # Exit if the file could not be opened
+
+    # Read the entire file into the big buffer
+    li $v0, 14                  # Syscall for reading from file
+    move $a0, $s0               # File descriptor
+    la $a1, big_buffer          # Address of the big buffer
+    li $a2, 1024                # Max characters to read (entire file)
+    syscall
+    move $s1, $v0               # Store the number of characters read
+
+    # Close the file as it’s no longer needed
+    li $v0, 16                  # Syscall for closing file
+    move $a0, $s0               # File descriptor
+    syscall
+
+    # Initialize pointer for buffer processing
+    la $t2, big_buffer          # Pointer to the start of big buffer
+    add $t3, $t2, $s1           # End of the data in big buffer
+
+process_line:
+    # Copy one line from big_buffer to line_buffer
+    la $a0, line_buffer         # Pointer to line buffer
+    li $t5, 0                   # Reset line length counter
+
+line_copy_loop:
+    lb $t6, 0($t2)              # Load byte from big_buffer
+    beq $t2, $t3, done_parsing  # End of big buffer
+
+    # Check for newline as the line delimiter
+    li $v1, 10                  # ASCII for newline '\n'
+    beq $t6, $v1, line_parsed   # End of line detected
+
+    sb $t6, 0($a0)              # Store byte in line_buffer
+    addiu $a0, $a0, 1           # Move to next position in line buffer
+    addiu $t2, $t2, 1           # Move to next character in big buffer
+    addiu $t5, $t5, 1           # Increase line length
+    j line_copy_loop
+
+line_parsed:
+    sb $zero, 0($a0)            # Null-terminate the line in line_buffer
+    addiu $t2, $t2, 1           # Move to the next character after newline
+
+    # Clear coefficients and constant memory for each new equation
+    sw $zero, coeff_x
+    sw $zero, coeff_y
+    sw $zero, coeff_z
+    sw $zero, constant
+
+    # Parse the line in line_buffer
+    jal parse_line
+
+    # Display parsed data for this equation
+    jal display_parsed_data
+
+    # Check for more data
+    blt $t2, $t3, process_line  # If not at end, process next line
+
+done_parsing:
+    # Finished parsing
+    j exit
+
+exit:
+    li $v0, 10                  # Exit syscall
+    syscall
+
+#-----------------------------------------------------
+# Parse Line - Extracts coefficients for x, y, z, and constant
+parse_line:
+    la $a3, line_buffer         # Start parsing line_buffer
+    li $t7, 0                   # Temporary storage for coefficients or constant
+    li $t4, 1                   # Sign multiplier (1 for positive, -1 for negative)
+    li $t9, 1                   # Flag: 1 for coefficients, 0 for constant
+
+parse_char:
+    lb $t6, 0($a3)              # Load byte from line buffer
+    beqz $t6, end_parse_line    # End of line (null terminator)
+
+    # Handle spaces
+    li $v1, 32                  # ASCII for space
+    beq $t6, $v1, skip_char
+
+    # Detect '=' indicating start of constant
+    li $v1, 61                  # ASCII '='
+    beq $t6, $v1, switch_to_constant
+
+    # Detect variable symbols
+    li $v1, 120                 # ASCII 'x'
+    beq $t6, $v1, store_coeff_x
+    li $v1, 121                 # ASCII 'y'
+    beq $t6, $v1, store_coeff_y
+    li $v1, 122                 # ASCII 'z'
+    beq $t6, $v1, store_coeff_z
+
+    # Handle '-' sign
+    li $v1, 45                  # ASCII '-'
+    beq $t6, $v1, handle_negative
+
+    # Handle '+' sign (optional)
+    li $v1, 43                  # ASCII '+'
+    beq $t6, $v1, skip_char
+
+    # Convert ASCII digit to integer and accumulate
+    li $v1, 48                  # ASCII '0'
+    li $t8, 57                  # ASCII '9'
+    blt $t6, $v1, skip_char     # Skip if non-digit
+    bgt $t6, $t8, skip_char     # Skip if non-digit
+    sub $t6, $t6, $v1           # Convert ASCII to integer
+
+    # Accumulate coefficient or constant
+    mul $t7, $t7, 10            # Shift previous digits
+    add $t7, $t7, $t6           # Add new digit
+
+    j next_parse_char
+
+store_coeff_x:
+    # Apply sign multiplier and store coefficient for x
+    mul $t7, $t7, $t4
+    sw $t7, coeff_x
+    li $t7, 0                   # Reset temp storage
+    li $t4, 1                   # Reset sign to positive
+    j next_parse_char
+
+store_coeff_y:
+    # Apply sign multiplier and store coefficient for y
+    mul $t7, $t7, $t4
+    sw $t7, coeff_y
+    li $t7, 0
+    li $t4, 1
+    j next_parse_char
+
+store_coeff_z:
+    # Apply sign multiplier and store coefficient for z
+    mul $t7, $t7, $t4
+    sw $t7, coeff_z
+    li $t7, 0
+    li $t4, 1
+    j next_parse_char
+
+handle_negative:
+    li $t4, -1                  # Set sign to negative
+    j next_parse_char
+
+switch_to_constant:
+    li $t9, 0                   # Switch to parsing constant
+    li $t4, 1                   # Reset sign multiplier for constant
+    j next_parse_char
+
+skip_char:
+    addiu $a3, $a3, 1           # Move to the next character
+    j parse_char
+
+next_parse_char:
+    addiu $a3, $a3, 1           # Move to the next character
+    j parse_char
+
+end_parse_line:
+    # Apply sign multiplier and store constant if parsing constant
+    beq $t9, $zero, store_constant
+    jr $ra                      # Return to caller
+
+store_constant:
+    mul $t7, $t7, $t4           # Apply sign to constant
+    sw $t7, constant            # Store constant
+    jr $ra                      # Return to caller
+
+#-----------------------------------------------------
+# Display Parsed Data
+display_parsed_data:
+    li $v0, 4
+    la $a0, separator
+    syscall
+
+    # Print coefficient of x
+    li $v0, 4
+    la $a0, coeff_x_label
+    syscall
+    lw $a0, coeff_x
+    li $v0, 1
+    syscall
+    la $a0, newline
+    li $v0, 4
+    syscall
+
+    # Print coefficient of y
+    li $v0, 4
+    la $a0, coeff_y_label
+    syscall
+    lw $a0, coeff_y
+    li $v0, 1
+    syscall
+    la $a0, newline
+    li $v0, 4
+    syscall
+
+    # Print coefficient of z
+    li $v0, 4
+    la $a0, coeff_z_label
+    syscall
+    lw $a0, coeff_z
+    li $v0, 1
+    syscall
+    la $a0, newline
+    li $v0, 4
+    syscall
+
+    # Print constant
+    li $v0, 4
+    la $a0, constant_label
+    syscall
+    lw $a0, constant
+    li $v0, 1
+    syscall
+    la $a0, newline
+    li $v0, 4
+    syscall
+
+    jr $ra  # Return to caller
